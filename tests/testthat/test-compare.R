@@ -1,7 +1,17 @@
 library(testthat)
 
+comparison_fixture <- function() {
+  control <- data.frame(
+    time = rep(1:5, each = 6L),
+    status = rep(c(1L, 1L, 1L, 2L, 0L), each = 6L),
+    arm = 0L
+  )
+  treatment <- transform(control, time = time + 0.5 * (status == 1L), arm = 1L)
+  rbind(control, treatment)
+}
+
 test_that("CompareCICs returns compCICs object with expected slots.", {
-  d <- GenTwoSampleData(n1 = 40, n0 = 40, tau = 5)
+  d <- comparison_fixture()
   withr::local_seed(30)
   out <- CompareCICs(
     time = d$time, status = d$status, arm = d$arm,
@@ -17,7 +27,7 @@ test_that("CompareCICs returns compCICs object with expected slots.", {
 })
 
 test_that("CompareCICs p-values are in [0, 1].", {
-  d <- GenTwoSampleData(n1 = 30, n0 = 30, tau = 5)
+  d <- comparison_fixture()
   withr::local_seed(31)
   out <- CompareCICs(time = d$time, status = d$status, arm = d$arm, reps = 80)
   expect_true(all(out@pvals$perm_p >= 0 & out@pvals$perm_p <= 1))
@@ -37,15 +47,18 @@ test_that("CompareCICs works with strata.", {
 })
 
 test_that("CompareCICs works for sum_stat AOC, AUC, Quantile, Rate.", {
-  d <- GenTwoSampleData(n1 = 25, n0 = 25, tau = 5)
+  d <- comparison_fixture()
   withr::local_seed(33)
-  for (stat in c("AOC", "AUC", "Quantile", "Rate")) {
+  expected <- list(AOC = c(3.2, 3.5), AUC = c(1.8, 1.5),
+                   Quantile = c(3, 3.5), Rate = c(0.6, 0.6))
+  for (stat in names(expected)) {
     param <- if (stat == "Quantile") 0.5 else 5
     out <- CompareCICs(
       time = d$time, status = d$status, arm = d$arm,
       sum_stat = stat, param = param, reps = 50
     )
     expect_s4_class(out, "compCICs")
+    expect_equal(out@marg_stats$est, expected[[stat]])
   }
 })
 

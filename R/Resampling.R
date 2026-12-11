@@ -10,7 +10,8 @@
 #' @return Bootstrapped data.frame.
 BootData <- function(data) {
   n <- nrow(data)
-  data[sample.int(n, n, replace = TRUE), ]
+  # Preserve input order so the cumulative-incidence kernel can reuse time order.
+  data[sort.int(sample.int(n, n, replace = TRUE), method = "radix"), ]
 }
 
 #' Stratified Bootstrap

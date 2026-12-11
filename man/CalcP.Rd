@@ -2,16 +2,18 @@
 % Please edit documentation in R/Permutation.R
 \name{CalcP}
 \alias{CalcP}
-\title{Calculate P}
+\title{Two-Sided Monte Carlo P-Value}
 \usage{
-CalcP(p)
+CalcP(draws, observed)
 }
 \arguments{
-\item{p}{Vector of 1/0 rejection indicators.}
+\item{draws}{Replicate statistics centered at the null.}
+
+\item{observed}{Observed statistic on the same scale.}
 }
 \value{
-Numeric p-value.
+Monte Carlo p-value, or NA when the statistic is undefined.
 }
 \description{
-Calculates p-value from 1-sided rejection indicator.
+Two-Sided Monte Carlo P-Value
 }

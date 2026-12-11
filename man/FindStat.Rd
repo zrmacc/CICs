@@ -14,7 +14,9 @@ FindStat(time, status, sum_stat, param)
 \item{sum_stat}{Summary statistic, from among 'AUC', 'Quantile', 'Rate'.}
 
 \item{param}{Either the truncation time, if `sum_stat` is 'AUC' or 'Rate', or 
-the quantile probability, if `sum_stat` is 'Quantile'.}
+the quantile probability, if `sum_stat` is 'Quantile'.
+A quantile is the earliest time at which the fitted incidence reaches the
+given probability. It is missing if the fitted incidence falls short.}
 }
 \value{
 Numeric summary statistic.

@@ -42,10 +42,11 @@ test_that("StratPerm preserves stratum sizes and permutes within stratum.", {
   expect_equal(as.vector(table(d$arm)), as.vector(table(p$arm)))
 })
 
-test_that("CalcP returns p-value in [0, 1].", {
-  expect_equal(CalcP(rep(0, 100)), 2 * 1 / 101)
-  expect_equal(CalcP(rep(1, 100)), 1)
-  expect_true(CalcP(c(0, 0, 1)) >= 0 && CalcP(c(0, 0, 1)) <= 1)
+test_that("CalcP uses an inclusive two-sided Monte Carlo tail.", {
+  expect_equal(CalcP(rep(0, 100), 1), 1 / 101)
+  expect_equal(CalcP(rep(0, 100), 0), 1)
+  expect_equal(CalcP(c(-2, -1, 0, 1, 2), 2), 3 / 6)
+  expect_true(is.na(CalcP(c(0, NA), 1)))
 })
 
 test_that("BootCI returns lower and upper.", {
@@ -66,7 +67,7 @@ test_that("BootSim runs and returns expected structure.", {
   boot <- BootSim(data = d, obs_stats = obs, sum_stat = "AUC", param = 5, alpha = 0.05, reps = 50)
   expect_true(all(c("pval", "cis", "sim") %in% names(boot)))
   expect_equal(nrow(boot$sim), 50)
-  expect_true(boot$pval >= 0 && boot$pval <= 1)
+  expect_true(all(boot$pval >= 0 & boot$pval <= 1))
   expect_true(all(c("lower", "upper") %in% names(boot$cis)))
 })
 
@@ -75,7 +76,7 @@ test_that("PermSim runs and returns expected structure.", {
   d$strata <- 1
   obs <- SumStats(d, sum_stat = "Rate", param = 3, return_strata = FALSE)
   withr::local_seed(25)
-  perm <- PermSim(data = d, obs_stats = obs, sum_stat = "Rate", param = 3, alpha = 0.05, reps = 50)
+  perm <- PermSim(data = d, obs_stats = obs, sum_stat = "Rate", param = 3, reps = 50)
   expect_true(all(c("pvals", "sim") %in% names(perm)))
   expect_equal(nrow(perm$sim), 50)
   expect_true(all(perm$pvals$perm_p >= 0 & perm$pvals$perm_p <= 1))

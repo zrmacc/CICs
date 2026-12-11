@@ -1,96 +1,49 @@
-# Purpose: Functions for permutation inference. 
+# Purpose: Permutation inference for cumulative incidence summaries.
 
-# -----------------------------------------------------------------------------
-# P-value calculation.
-# -----------------------------------------------------------------------------
-
-#' Calculate P
-#' 
-#' Calculates p-value from 1-sided rejection indicator.
-#' @param p Vector of 1/0 rejection indicators.
-#' @return Numeric p-value.
-CalcP <- function(p) {
-  out <- 2 * mean(c(1, p), na.rm = TRUE)
-  out <- min(out, 1)
-  return(out)
+#' Two-Sided Monte Carlo P-Value
+#'
+#' @param draws Replicate statistics centered at the null.
+#' @param observed Observed statistic on the same scale.
+#' @return Monte Carlo p-value, or NA when the statistic is undefined.
+CalcP <- function(draws, observed) {
+  if (is.na(observed) || !length(draws) || anyNA(draws)) {
+    return(NA_real_)
+  }
+  cutoff <- abs(observed)
+  if (is.finite(cutoff)) {
+    cutoff <- cutoff * (1 - 64 * .Machine$double.eps)
+  }
+  (1 + sum(abs(draws) >= cutoff)) / (length(draws) + 1)
 }
 
-
-#' Permutation Inference.
+#' Permutation Inference
 #'
-#' @param data Data.frame containing: time, status, arm, strata.
-#' @param obs_stats Observed contrasts.
+#' @param data Data frame containing time, status, arm, and strata.
+#' @param obs_stats Observed difference and ratio.
 #' @param sum_stat Summary statistic.
-#' @param param Parameter.
-#' @param alpha Type I error.
-#' @param reps Simulations replicates.
-#' @return List 
-PermSim <- function(
-  data,
-  obs_stats,
-  sum_stat,
-  param,
-  alpha,
-  reps
-) {
-  
-  # Permutation function.
-  Loop <- function(b) {
-    
-    # Permute data.
-    perm <- StratPerm(data)
-    
-    # Permutation statistics
-    perm_stats <- SumStats(
-      data = perm,
-      sum_stat = sum_stat,
-      param = param,
-      return_strata = FALSE
-    )
-    names(perm_stats) <- paste0("perm_", names(perm_stats))
-    
-    # Permutation indicators.
-    perm_diff <- perm_stats[1]
-    obs_diff <- obs_stats[1]
-    perm_ratio <- perm_stats[2]
-    obs_ratio <- obs_stats[2]
-    
-    is_diff_sign <- (sign(perm_diff) != sign(obs_diff))
-    is_diff_more_extreme <- abs(perm_diff) >= abs(obs_diff)
-    is_ratio_more_extreme <- abs(log(perm_ratio)) >= abs(log(obs_ratio))
-    perm_diff_1sided <- is_diff_sign * is_diff_more_extreme
-    perm_ratio_1sided <- is_diff_sign * is_ratio_more_extreme
-    
-    # Results
-    out <- c(
-      perm_stats,
-      "perm_diff_1sided" = perm_diff_1sided,
-      "perm_ratio_1sided" = perm_ratio_1sided
-    )
-    return(out)
+#' @param param Evaluation horizon or quantile probability.
+#' @param reps Number of permutations.
+#' @param studentized Use studentized test statistics?
+#' @param obs_statistic Observed test statistics on the chosen scale.
+#' @return Permutation statistics and p-values.
+PermSim <- function(data, obs_stats, sum_stat, param, reps, studentized = FALSE,
+                    obs_statistic = ContrastScale(obs_stats)) {
+  replicate <- function() {
+    fit <- SumStats(StratPerm(data), sum_stat, param, studentized = studentized)
+    if (studentized) {
+      c(fit$contrasts, fit$statistic)
+    } else {
+      c(fit, ContrastScale(fit))
+    }
   }
-  
-  sim <- lapply(seq_len(reps), Loop)
-  sim <- data.frame(do.call(rbind, sim))
-  colnames(sim) <- c(
-    "perm_diff",
-    "perm_ratio",
-    "perm_diff_1sided",
-    "perm_ratio_1sided"
-  )
-  
-  # -------------------------------------------------------
-  
-  # P-values.
-  perm_pvals <- apply(sim[, 3:4], 2, CalcP)
+
+  draws <- t(vapply(seq_len(reps), function(i) replicate(), numeric(4L)))
   pvals <- data.frame(
-    contrast = c('A1-A0', 'A1/A0'),
-    est = as.numeric(obs_stats),
-    perm_p = as.numeric(perm_pvals)
+    contrast = c("A1-A0", "A1/A0"), est = as.numeric(obs_stats),
+    perm_p = c(CalcP(draws[, 3L], obs_statistic[1L]), CalcP(draws[, 4L], obs_statistic[2L])),
+    perm_reps = colSums(!is.na(draws[, 3:4, drop = FALSE]))
   )
-  out <- list(
-    pvals = pvals,
-    sim = sim
-  )
-  return(out)
+  sim <- data.frame(perm_diff = draws[, 1L], perm_ratio = draws[, 2L],
+                    perm_diff_statistic = draws[, 3L], perm_ratio_statistic = draws[, 4L])
+  list(pvals = pvals, sim = sim)
 }

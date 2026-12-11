@@ -9,11 +9,10 @@ BootCI(x, alpha = 0.05)
 \arguments{
 \item{x}{Bootstrap replicates.}
 
-\item{alpha}{Alpha level.}
+\item{alpha}{Two-sided significance level.}
 }
 \value{
-Numeric vector containing the 'alpha' level, the 'lower' and 'upper'
-  confidence limits.
+Percentile confidence limits.
 }
 \description{
 Construct Confidence Interval

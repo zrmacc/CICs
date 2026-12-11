@@ -65,3 +65,44 @@ test_that("print and show work for compCICs.", {
   expect_output(print(out), "Marginal Stats")
   expect_output(show(out), "Marginal Stats")
 })
+
+test_that("a saved comparison records and prints the methods and supplied horizon", {
+  withr::local_seed(35)
+  time <- rep(c(1, 2, 4), 2)
+  status <- rep(c(1, 2, 0), 2)
+  arm <- rep(0:1, each = 3)
+  fit <- CompareCICs(time, status, arm, param = 3, alpha = 0.1, reps = 5,
+                     perm_method = "studentized")
+  saved <- unserialize(serialize(fit, NULL))
+
+  expect_equal(attr(saved, "analysis", exact = TRUE), list(
+    sum_stat = "AUC", param = 3, parameter_source = "supplied",
+    perm_method = "studentized", confidence_interval_method = "percentile_bootstrap",
+    confidence_level = 0.9
+  ))
+  printed <- paste(utils::capture.output(show(saved)), collapse = "\n")
+  expect_match(printed, "Estimand +AUC difference and ratio")
+  expect_match(printed, "Horizon +3 \\(supplied by caller\\)")
+  expect_match(printed, "Permutation test +Studentized")
+  expect_match(printed, "Confidence intervals +90% percentile bootstrap")
+})
+
+test_that("printed output distinguishes automatic horizons and default quantiles", {
+  withr::local_seed(36)
+  time <- rep(1:3, 2)
+  status <- rep(c(1, 1, 2), 2)
+  arm <- rep(0:1, each = 3)
+
+  fit <- CompareCICs(time, status, arm, reps = 5)
+  expect_equal(attr(fit, "analysis")$parameter_source, "observed_follow_up")
+  printed <- paste(utils::capture.output(print(fit)), collapse = "\n")
+  expect_match(printed, "Horizon +3 \\(selected from observed follow-up\\)")
+  expect_match(printed, "Permutation test +Unstudentized \\(exchangeability\\)")
+
+  quantile <- CompareCICs(time, status, arm, sum_stat = "Quantile", reps = 5)
+  expect_match(paste(utils::capture.output(print(quantile)), collapse = "\n"),
+               "Quantile probability +0.5 \\(default\\)")
+
+  attr(fit, "analysis") <- NULL
+  expect_output(show(fit), "Marginal Stats")
+})

@@ -7,14 +7,18 @@
 InfluenceCIC(status, time, trunc_time)
 }
 \arguments{
-\item{status}{Status, coded as 0 for censoring, 1 for an event, 2 for death.}
+\item{status}{Status, coded as 0 for censoring, 1 for the event of interest,
+and 2 for a competing event.}
 
-\item{time}{Observation time.}
+\item{time}{Non-negative observation times.}
 
-\item{trunc_time}{Time at which to evaluate the influence function.}
+\item{trunc_time}{Time at which to evaluate the influence function. Must be
+within observed follow-up unless estimated event-free survival is zero.}
 }
 \value{
-Tabulate cumulative incidence curve.
+Subject contributions in input order. These equal the empirical
+  weight derivatives multiplied by \eqn{\sqrt{n}}. Their mean square
+  estimates the variance of the fitted cumulative incidence.
 }
 \description{
 Influence CIC

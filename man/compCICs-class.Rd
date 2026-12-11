@@ -6,6 +6,13 @@
 \title{Compare CICs Object}
 \description{
 Defines the object class returned by \code{\link{CompareCICs}}.
+The \code{analysis} attribute records the summary statistic
+(\code{sum_stat}), evaluation time or quantile probability (\code{param}),
+and its source (\code{parameter_source}, one of \code{"supplied"},
+\code{"observed_follow_up"}, or \code{"default_quantile"}).
+It also records the permutation method (\code{perm_method}) and the
+confidence interval method and level (\code{confidence_interval_method}
+and \code{confidence_level}).
 }
 \section{Slots}{
 

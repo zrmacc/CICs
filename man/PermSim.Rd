@@ -2,26 +2,36 @@
 % Please edit documentation in R/Permutation.R
 \name{PermSim}
 \alias{PermSim}
-\title{Permutation Inference.}
+\title{Permutation Inference}
 \usage{
-PermSim(data, obs_stats, sum_stat, param, alpha, reps)
+PermSim(
+  data,
+  obs_stats,
+  sum_stat,
+  param,
+  reps,
+  studentized = FALSE,
+  obs_statistic = ContrastScale(obs_stats)
+)
 }
 \arguments{
-\item{data}{Data.frame containing: time, status, arm, strata.}
+\item{data}{Data frame containing time, status, arm, and strata.}
 
-\item{obs_stats}{Observed contrasts.}
+\item{obs_stats}{Observed difference and ratio.}
 
 \item{sum_stat}{Summary statistic.}
 
-\item{param}{Parameter.}
+\item{param}{Evaluation horizon or quantile probability.}
 
-\item{alpha}{Type I error.}
+\item{reps}{Number of permutations.}
 
-\item{reps}{Simulations replicates.}
+\item{studentized}{Use studentized test statistics?}
+
+\item{obs_statistic}{Observed test statistics on the chosen scale.}
 }
 \value{
-List
+Permutation statistics and p-values.
 }
 \description{
-Permutation Inference.
+Permutation Inference
 }

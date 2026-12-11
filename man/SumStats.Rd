@@ -4,26 +4,27 @@
 \alias{SumStats}
 \title{Calculate Difference and Ratio in Summary Stats}
 \usage{
-SumStats(data, sum_stat = "AUC", param, return_strata = FALSE)
+SumStats(
+  data,
+  sum_stat = "AUC",
+  param,
+  return_strata = FALSE,
+  studentized = FALSE
+)
 }
 \arguments{
-\item{data}{Data.frame containing 'time', 'status', 'arm', 'strata'.}
+\item{data}{Data frame containing time, status, arm, and strata.}
 
-\item{sum_stat}{Summary statistic, from among 'AOC', 'AUC', 'Quantile', 'Rate'.}
+\item{sum_stat}{Summary statistic, among AOC, AUC, Quantile, and Rate.}
 
-\item{param}{Truncation time, if `sum_stat` is 'AOC', 'AUC', 'Rate';
-the quantile probability, if `sum_stat` is 'Quantile'.}
+\item{param}{Evaluation horizon or quantile probability.}
 
-\item{return_strata}{Return per_stratum stats and CICs?}
+\item{return_strata}{Return fitted curves and per-stratum summaries?}
+
+\item{studentized}{Calculate the studentized contrast statistics?}
 }
 \value{
-If `return_per_arm`, list containing:
-\itemize{
-  \item {`contrasts`: difference and ratio of summary statistics.} 
-  \item {`curves`: list of tabulated cumulative incidence curves.}
-  \item {`marg`: marginal summary statistics.}
-  \item {`weights`: per-stratum summary statistics.}
-}
+The contrasts, with optional studentized statistics and fitted curves.
 }
 \description{
 Calculate Difference and Ratio in Summary Stats

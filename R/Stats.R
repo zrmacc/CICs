@@ -13,9 +13,7 @@
 #' @param tau Truncation time.
 #' @return Numeric.
 FindAUC <- function(times, probs, tau) {
-  g <- .stepfun_cic(times, probs)
-  area <- stats::integrate(f = g, lower = 0, upper = tau, subdivisions = 2e3)
-  return(area$value)
+  sum(diff(c(0, probs)) * pmax(tau - times, 0))
 }
 
 
@@ -46,19 +44,12 @@ FindRate <- function(times, probs, tau) {
 #' @param probs CIC probabilities.
 #' @param q Quantile.
 FindQuantile <- function(times, probs, q) {
-  if (q > max(probs, na.rm = TRUE)) {
-    out <- NA
-  } else {
-    probs <- round(probs, digits = 16)
-    idx1 <- (probs >= q)
-    idx2 <- (probs > q)
-    if (!any(idx1) || !any(idx2)) {
-      out <- NA
-    } else {
-      out <- mean(c(min(times[idx1], na.rm = TRUE), min(times[idx2], na.rm = TRUE)))
-    }
+  if (q == 0) {
+    return(0)
   }
-  return(out)
+  # Accumulating jumps can leave a reached probability just below q.
+  reached <- which(probs >= q * (1 - 8 * .Machine$double.eps))
+  if (length(reached)) times[reached[1L]] else NA_real_
 }
 
 
@@ -73,6 +64,8 @@ FindQuantile <- function(times, probs, q) {
 #' @param sum_stat Summary statistic, from among 'AUC', 'Quantile', 'Rate'.
 #' @param param Either the truncation time, if `sum_stat` is 'AUC' or 'Rate', or 
 #'   the quantile probability, if `sum_stat` is 'Quantile'.
+#'   A quantile is the earliest time at which the fitted incidence reaches the
+#'   given probability. It is missing if the fitted incidence falls short.
 #' @return Numeric summary statistic.
 #' @export 
 FindStat <- function(
@@ -82,114 +75,136 @@ FindStat <- function(
   param
 ) {
   
-  tab <- CalcCIC(status = status, time = time)
-  times <- tab$time
-  probs <- tab$cic_event
-  switch(
-    sum_stat,
-    AOC = FindAOC(times = times, probs = probs, tau = param),
-    AUC = FindAUC(times = times, probs = probs, tau = param),
-    Quantile = FindQuantile(times = times, probs = probs, q = param),
-    Rate = FindRate(times = times, probs = probs, tau = param),
-    NULL
-  )
+  sum_stat <- match.arg(sum_stat, c("AOC", "AUC", "Quantile", "Rate"))
+  ValidateCICVectors(time, status)
+  ValidateCICParam(param, sum_stat)
+  if (sum_stat != "Quantile" && !CICHasSupport(time, status, param)) {
+    stop("The evaluation time exceeds observed follow-up with remaining event-free survival.",
+         call. = FALSE)
+  }
+  EstimateStat(time, status, sum_stat, param)[1L]
 }
 
+ValidateCICVectors <- function(time, status) {
+  if (!is.numeric(time) || !length(time) || any(!is.finite(time) | time < 0)) {
+    stop("Observation times must be finite and non-negative.", call. = FALSE)
+  }
+  if (!is.numeric(status) || length(status) != length(time) ||
+      any(!status %in% c(0, 1, 2))) {
+    stop("Status must have one value coded 0, 1, or 2 per observation.", call. = FALSE)
+  }
+}
 
-# -----------------------------------------------------------------------------
+ValidateCICParam <- function(param, sum_stat) {
+  if (!is.numeric(param) || length(param) != 1L || !is.finite(param) || param < 0) {
+    stop("The evaluation parameter must be one finite non-negative number.", call. = FALSE)
+  }
+  if (sum_stat == "Quantile" && param > 1) {
+    stop("The quantile probability must be between 0 and 1.", call. = FALSE)
+  }
+}
+
+CICHasSupport <- function(time, status, tau) {
+  last <- max(time)
+  tau <= last || !any(status[time == last] == 0)
+}
+
+EstimateStat <- function(time, status, sum_stat, param, studentized = FALSE) {
+  if (sum_stat == "Quantile") {
+    fit <- CalcCIC(status, time)
+    return(c(FindQuantile(fit$time, fit$cic_event, param), NA_real_))
+  }
+  fit <- CICSummaryCpp(status, time, param, sum_stat != "Rate", studentized)
+  if (sum_stat == "AOC") {
+    fit[1L] <- param - fit[1L]
+  }
+  fit
+}
+
+CICGroups <- function(data) {
+  strata <- sort(unique(data$strata))
+  k <- length(strata)
+  stratum <- match(data$strata, strata)
+  group <- stratum + k * data$arm
+  rows <- split(seq_len(nrow(data)), factor(group, levels = seq_len(2L * k)))
+  list(strata = strata, rows = rows, weights = tabulate(stratum, k) / nrow(data))
+}
+
+CICRatio <- function(numerator, denominator) {
+  ratio <- numerator / denominator
+  ratio[!is.finite(ratio) | is.na(denominator) | denominator <= 0] <- NA_real_
+  ratio
+}
+
+ContrastScale <- function(contrasts) {
+  ratio <- unname(contrasts[2L])
+  log_ratio <- if (is.finite(ratio) && ratio > 0) log(ratio) else NA_real_
+  c(diff = unname(contrasts[1L]), ratio = log_ratio)
+}
+
+Studentize <- function(estimate, variance) {
+  if (is.na(estimate) || is.na(variance)) {
+    return(NA_real_)
+  }
+  if (variance == 0) {
+    return(if (estimate == 0) 0 else sign(estimate) * Inf)
+  }
+  estimate / sqrt(variance)
+}
 
 #' Calculate Difference and Ratio in Summary Stats
-#' 
-#' @param data Data.frame containing 'time', 'status', 'arm', 'strata'.
-#' @param sum_stat Summary statistic, from among 'AOC', 'AUC', 'Quantile', 'Rate'.
-#' @param param Truncation time, if `sum_stat` is 'AOC', 'AUC', 'Rate';
-#'   the quantile probability, if `sum_stat` is 'Quantile'.
-#' @param return_strata Return per_stratum stats and CICs?
-#' @return If `return_per_arm`, list containing:
-#' \itemize{
-#'   \item {`contrasts`: difference and ratio of summary statistics.} 
-#'   \item {`curves`: list of tabulated cumulative incidence curves.}
-#'   \item {`marg`: marginal summary statistics.}
-#'   \item {`weights`: per-stratum summary statistics.}
-#' }
-SumStats <- function(
-  data,
-  sum_stat = 'AUC',
-  param,
-  return_strata = FALSE
-) {
-  
-  # Stratum sizes.
-  strata <- NULL
-  stratum_sizes <- data %>%
-    dplyr::group_by(strata) %>%
-    dplyr::summarise("n" = dplyr::n(), .groups = "drop") 
-  stratum_sizes$weight <- stratum_sizes$n / sum(stratum_sizes$n)
-  
-  # Stratum stats
-  arm <- time <- status <- NULL
-  stratum_stats <- data %>%
-    dplyr::group_by(arm, strata) %>%
-    dplyr::summarise(
-      "n" = dplyr::n(),
-      "stat" = sum_stat,
-      "est" = FindStat(time, status, sum_stat = sum_stat, param = param),
-      .groups = "drop"
-    ) %>% 
-    dplyr::inner_join(
-      stratum_sizes[, c("strata", "weight")], 
-      by = "strata"
-    )
-  
-  # Marginal stats.
-  est <- n <- weight <- NULL
-  marg_stats <- stratum_stats %>%
-    dplyr::group_by(arm) %>%
-    dplyr::summarise(
-      "stat" = sum_stat,
-      "n" = sum(n),
-      "est" = sum(weight[!is.na(est)] * est[!is.na(est)]) / sum(weight[!is.na(est)]),
-      .groups = "drop"
-    ) 
-  
-  # Contrasts.
-  stat1 <- marg_stats$est[marg_stats$arm == 1]
-  stat0 <- marg_stats$est[marg_stats$arm == 0]
-  contrasts <- c(
-    "diff" = stat1 - stat0, 
-    "ratio" = stat1 / stat0 
-  )
-  
-  # Output.
-  if (return_strata) {
-    
-    # Cumulative incidence curves.
-    curves <- data %>%
-      dplyr::group_by(strata, arm) %>%
-      dplyr::reframe(CalcCIC(status = status, time = time), .groups = "drop") 
-    
-    # Per-stratum summary statistics.
-    stat <- est0 <- est1 <- NULL
-    stratum_stats <- stratum_stats %>% 
-      tidyr::pivot_wider(
-        id_cols = c(strata, weight, stat),
-        names_from = arm,
-        values_from = c(n, est),
-        names_sep = ""
-      ) %>%
-      dplyr::mutate(
-        diff = est1 - est0,
-        ratio = est1 / est0
-      )
-    
-    out <- list(
-      contrasts = contrasts,
-      curves = curves,
-      marg_stats = marg_stats,
-      stratum_stats = stratum_stats
-    )
-  } else {
-    out <- contrasts
+#'
+#' @param data Data frame containing time, status, arm, and strata.
+#' @param sum_stat Summary statistic, among AOC, AUC, Quantile, and Rate.
+#' @param param Evaluation horizon or quantile probability.
+#' @param return_strata Return fitted curves and per-stratum summaries?
+#' @param studentized Calculate the studentized contrast statistics?
+#' @return The contrasts, with optional studentized statistics and fitted curves.
+SumStats <- function(data, sum_stat = "AUC", param, return_strata = FALSE,
+                     studentized = FALSE) {
+  design <- CICGroups(data)
+  k <- length(design$strata)
+  n <- lengths(design$rows)
+  fits <- vapply(design$rows, function(i) {
+    if (!length(i)) {
+      return(c(NA_real_, NA_real_))
+    }
+    EstimateStat(data$time[i], data$status[i], sum_stat, param, studentized)
+  }, numeric(2L))
+  est <- matrix(fits[1L, ], ncol = 2L)
+  marginal <- colSums(design$weights * est)
+  contrasts <- c(diff = marginal[2L] - marginal[1L],
+                 ratio = CICRatio(marginal[2L], marginal[1L]))
+
+  if (!return_strata && !studentized) {
+    return(contrasts)
   }
-  return(out)
+
+  statistic <- ContrastScale(contrasts)
+  if (studentized) {
+    marginal_var <- colSums(design$weights^2 * matrix(fits[2L, ], ncol = 2L))
+    log_ratio_var <- if (all(is.finite(marginal) & marginal > 0)) {
+      sum(marginal_var / marginal^2)
+    } else {
+      NA_real_
+    }
+    statistic <- c(diff = Studentize(statistic[[1L]], sum(marginal_var)),
+                   ratio = Studentize(statistic[[2L]], log_ratio_var))
+  }
+  out <- list(contrasts = contrasts, statistic = statistic)
+
+  if (return_strata) {
+    out$curves <- do.call(rbind, lapply(seq_along(design$rows), function(group) {
+      i <- design$rows[[group]]
+      data.frame(strata = data$strata[i[1L]], arm = data$arm[i[1L]],
+                 CalcCIC(data$status[i], data$time[i]))
+    }))
+    out$marg_stats <- data.frame(arm = 0:1, stat = sum_stat,
+      n = colSums(matrix(n, ncol = 2L)), est = marginal)
+    out$stratum_stats <- data.frame(strata = design$strata, weight = design$weights,
+      stat = sum_stat, n0 = n[seq_len(k)], n1 = n[k + seq_len(k)],
+      est0 = est[, 1L], est1 = est[, 2L], diff = est[, 2L] - est[, 1L],
+      ratio = CICRatio(est[, 2L], est[, 1L]))
+  }
+  out
 }

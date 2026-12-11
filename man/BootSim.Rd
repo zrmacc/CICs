@@ -7,21 +7,20 @@
 BootSim(data, obs_stats, sum_stat, param, alpha, reps)
 }
 \arguments{
-\item{data}{Data.frame containing: time, status, arm, strata.}
+\item{data}{Data frame containing time, status, arm, and strata.}
 
-\item{obs_stats}{Observed contrasts.}
+\item{obs_stats}{Observed difference and ratio.}
 
 \item{sum_stat}{Summary statistic.}
 
-\item{param}{Parameter.}
+\item{param}{Evaluation horizon or quantile probability.}
 
-\item{alpha}{Type I error.}
+\item{alpha}{Two-sided significance level.}
 
-\item{reps}{Simulations replicates.}
+\item{reps}{Number of bootstrap replicates.}
 }
 \value{
-List containing the simulation replicates, and the bootstrap CI
-  and p-value.
+Bootstrap statistics, percentile intervals, and centered p-values.
 }
 \description{
 Bootstrap Inference

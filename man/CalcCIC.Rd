@@ -7,12 +7,14 @@
 CalcCIC(status, time)
 }
 \arguments{
-\item{status}{Status, coded as 0 for censoring, 1 for an event, 2 for death.}
+\item{status}{Status, coded as 0 for censoring, 1 for the event of interest,
+and 2 for a competing event.}
 
-\item{time}{Observation time.}
+\item{time}{Non-negative observation times.}
 }
 \value{
-Tabulate cumulative incidence curve.
+Data frame with the Aalen–Johansen curves and tie-aware pointwise
+  variance and standard error for the target cumulative incidence curve.
 }
 \description{
 Calculate CIC

@@ -7,13 +7,13 @@
 TabulateEvents(status, time)
 }
 \arguments{
-\item{status}{Status, coded as 0 for censoring, 1 for an event, 2 for death.}
+\item{status}{Status, coded as 0 for censoring, 1 for the event of interest,
+and 2 for a competing event.}
 
-\item{time}{Event time.}
+\item{time}{Non-negative observation times.}
 }
 \value{
-Data.frame with the censorings, deaths, and events occurring
-  at each distinct time point.
+Data frame of censoring, event, competing event and risk-set counts.
 }
 \description{
 Tabulate the number at risk and the number of events at each unique

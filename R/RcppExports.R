@@ -2,37 +2,46 @@
 # Generator token: 10BE3573-1514-4C36-9D1C-5A225CD40393
 
 #' Tabulate Events
-#' 
+#'
 #' Tabulate the number at risk and the number of events at each unique
 #' observation time.
-#' 
-#' @param status Status, coded as 0 for censoring, 1 for an event, 2 for death.
-#' @param time Event time.
-#' @return Data.frame with the censorings, deaths, and events occurring
-#'   at each distinct time point. 
+#' @param status Status, coded as 0 for censoring, 1 for the event of interest,
+#'   and 2 for a competing event.
+#' @param time Non-negative observation times.
+#' @return Data frame of censoring, event, competing event and risk-set counts.
 #' @export
 TabulateEvents <- function(status, time) {
     .Call(`_CICs_TabulateEvents`, status, time)
 }
 
 #' Calculate CIC
-#' 
-#' @param status Status, coded as 0 for censoring, 1 for an event, 2 for death.
-#' @param time Observation time.
-#' @return Tabulate cumulative incidence curve. 
-#' @export 
+#'
+#' @param status Status, coded as 0 for censoring, 1 for the event of interest,
+#'   and 2 for a competing event.
+#' @param time Non-negative observation times.
+#' @return Data frame with the Aalen–Johansen curves and tie-aware pointwise
+#'   variance and standard error for the target cumulative incidence curve.
+#' @export
 CalcCIC <- function(status, time) {
     .Call(`_CICs_CalcCIC`, status, time)
 }
 
 #' Influence CIC
-#' 
-#' @param status Status, coded as 0 for censoring, 1 for an event, 2 for death.
-#' @param time Observation time.
-#' @param trunc_time Time at which to evaluate the influence function.
-#' @return Tabulate cumulative incidence curve. 
-#' @export 
+#'
+#' @param status Status, coded as 0 for censoring, 1 for the event of interest,
+#'   and 2 for a competing event.
+#' @param time Non-negative observation times.
+#' @param trunc_time Time at which to evaluate the influence function. Must be
+#'   within observed follow-up unless estimated event-free survival is zero.
+#' @return Subject contributions in input order. These equal the empirical
+#'   weight derivatives multiplied by \eqn{\sqrt{n}}. Their mean square
+#'   estimates the variance of the fitted cumulative incidence.
+#' @export
 InfluenceCIC <- function(status, time, trunc_time) {
     .Call(`_CICs_InfluenceCIC`, status, time, trunc_time)
+}
+
+CICSummaryCpp <- function(status, time, tau, area, calc_variance) {
+    .Call(`_CICs_CICSummaryCpp`, status, time, tau, area, calc_variance)
 }
 

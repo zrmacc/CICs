@@ -1,452 +1,274 @@
 // [[Rcpp::depends(RcppArmadillo)]]
 #include <RcppArmadillo.h>
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+#include <vector>
 
-// For debugging: Rcpp::Rcout << << std::endl; 
+namespace {
 
-// ----------------------------------------------------------------------------
-// Utilities.
-// ----------------------------------------------------------------------------
+struct Counts {
+  Counts(double time, arma::uword nar) : time(time), nar(nar) {}
 
+  double time;
+  arma::uword nar;
+  arma::uword censor = 0;
+  arma::uword event = 0;
+  arma::uword death = 0;
 
-// Check if Value is in Vector
-// 
-// @param a Value to search for.
-// @param b Vector to search.
-// @return bool.
-bool IsIn(const double &a, const arma::vec &b) {
-  
-  for(int i=0; i<b.size(); i++) {
-    if(b(i) == a) {
-      return true;
-    }
-  }
-  return false;
+  double event_rate() const { return static_cast<double>(event) / nar; }
+  double hazard() const { return static_cast<double>(event + death) / nar; }
+  double remaining() const { return static_cast<double>(nar - event - death) / nar; }
 };
 
-
-// Union
-// 
-// @param a Vector.
-// @param b Vector.
-// @return Vector.
-arma::colvec Union(const arma::colvec &a, arma::colvec b) {
-  
-  // Sets all elements of b that are in a to a value that is known
-  // to be in a. Then concatenates a and b and filters to unique values.
-  
-  double a0 = a(0);
-  for(int i=0; i<b.size(); i++) {
-    if(IsIn(b(i), a)){
-      b(i) = a0;
-    }
-  }
-
-  arma::colvec out = arma::unique(arma::join_cols(a, b));
-  return out;
+struct EventTable {
+  std::vector<Counts> rows;
+  std::vector<arma::uword> observation_row;
 };
 
-
-// Truncate
-//
-// @param time Vector of time points.
-// @param tau Truncation time.
-// @return Truncated vector.
-arma::colvec Truncate(const arma::colvec &time, const double tau) {
-  arma::colvec unique_times = arma::unique(time);
-  for (int i=0; i<unique_times.size(); i++) {
-    if (unique_times(i) > tau) {
-      unique_times(i) = tau;
+EventTable BuildEventTable(const arma::vec& status, const arma::vec& time) {
+  const arma::uword n = time.n_elem;
+  if (n == 0 || status.n_elem != n) {
+    Rcpp::stop("Supply non-empty time and status vectors of equal length.");
+  }
+  for (arma::uword i = 0; i < n; ++i) {
+    if (!std::isfinite(time(i)) || time(i) < 0.0) {
+      Rcpp::stop("Observation times must be finite and non-negative.");
+    }
+    if (status(i) != 0.0 && status(i) != 1.0 && status(i) != 2.0) {
+      Rcpp::stop("Status must be coded as 0, 1, or 2.");
     }
   }
 
-  // Add truncation time, if not already present.
-  arma::colvec out;
-  if (!arma::any(unique_times == tau)) {
-    int n = unique_times.n_elem;
-    out = arma::zeros(n + 1);
-    out.subvec(0, n - 1) = unique_times;
-    out(n) = tau;
-  } else {
-    out = unique_times;
+  std::vector<arma::uword> order(n);
+  std::iota(order.begin(), order.end(), arma::uword(0));
+  if (!std::is_sorted(time.begin(), time.end())) {
+    std::sort(order.begin(), order.end(),
+      [&](arma::uword left, arma::uword right) { return time(left) < time(right); });
   }
 
-  return arma::unique(out);
-};
-
-
-// Add Leading Value
-//
-// @param x Input vector.
-// @param value Value to insert at leading position.
-arma::colvec AddLeadVal(const arma::colvec &x, const double value) {
-  const int n = x.n_elem;
-  arma::colvec out;
-  if (!arma::any(x == value)) {
-    out = arma::zeros(n + 1);
-    out(0) = value;
-    out.subvec(1, n) = x;
-  } else {
-    out = x;
+  EventTable table;
+  table.rows.push_back({0.0, n});
+  table.observation_row.resize(n);
+  for (arma::uword pos = 0; pos < n; ++pos) {
+    const arma::uword i = order[pos];
+    if (time(i) != table.rows.back().time) {
+      table.rows.push_back({time(i), n - pos});
+    }
+    Counts& row = table.rows.back();
+    table.observation_row[i] = table.rows.size() - 1;
+    row.censor += status(i) == 0.0;
+    row.event += status(i) == 1.0;
+    row.death += status(i) == 2.0;
   }
-  return out;
-};
-
-
-// ----------------------------------------------------------------------------
-// Main functions.
-// ----------------------------------------------------------------------------
-
-//' Tabulate Events
-//' 
-//' Tabulate the number at risk and the number of events at each unique
-//' observation time.
-//' 
-//' @param status Status, coded as 0 for censoring, 1 for an event, 2 for death.
-//' @param time Event time.
-//' @return Data.frame with the censorings, deaths, and events occurring
-//'   at each distinct time point. 
-//' @export
-// [[Rcpp::export]]
-SEXP TabulateEvents(
-  const arma::colvec &status,
-  const arma::colvec &time
-){
-
-  // Initial number at risk.
-  int n = time.n_elem;
-
-  // Unique observation times.
-  arma::vec unique_times = arma::unique(time);
-  unique_times = AddLeadVal(unique_times, 0);
-  int n_time = unique_times.n_elem;
-
-  // Initialize output vectors.
-  arma::colvec n_cens  = arma::zeros(n_time);
-  arma::colvec n_event = arma::zeros(n_time);
-  arma::colvec n_death = arma::zeros(n_time);
-  
-  arma::colvec nar = arma::zeros(n_time);
-  arma::colvec par = arma::zeros(n_time);
-
-  // Set current number at risk.
-  int current_nar = n;
-  for(int i=0; i<n_time; i++) {
-    
-    double current_time = unique_times(i);
-    arma::colvec current_status = status.elem(arma::find(time == current_time));
-
-    // Counts.
-    nar(i) = current_nar; // NAR at the beginning of the time step.
-    par(i) = nar(i) / n;
-    n_cens(i)  = arma::accu(current_status == 0.0);
-    n_event(i) = arma::accu(current_status == 1.0);
-    n_death(i) = arma::accu(current_status == 2.0);
-
-    // Update number at risk for next interval.
-    current_nar -= n_cens(i) + n_event(i) + n_death(i);
-
-  };
-
-  return Rcpp::DataFrame::create(
-    Rcpp::Named("time")=unique_times,
-    Rcpp::Named("censor")=n_cens,
-    Rcpp::Named("event")=n_event,
-    Rcpp::Named("death")=n_death,
-    Rcpp::Named("nar")=nar
-  );
-};
-
-
-// Structure to hold CIC.
-struct CICTab {
-  arma::vec time;
-  arma::vec censor;
-  arma::vec event;
-  arma::vec death;
-  arma::vec nar;
-  arma::vec death_rate;
-  arma::vec event_rate;
-  arma::vec haz;
-  arma::vec surv_init;
-  arma::vec cic_event;
-  arma::vec cic_death;
-  arma::vec var_cic_event;
-  arma::vec se_cic_event;
-};
-
-
-// Tabulate Events Cpp
-// 
-// Tabulate the number at risk and the number of events at each unique
-// observation time.
-// 
-// @param eval_times Unique times at which to tabulate events.
-// @param status Status, coded as 0 for censoring, 1 for an event, 2 for death.
-// @param time Observation time.
-// @return Data.frame with the censorings, deaths, and events occurring
-//   at each distinct time point. 
-CICTab TabulateEventsCpp(
-  const arma::colvec &eval_times,
-  const arma::colvec &status,
-  const arma::colvec &time
-){
-
-  // Initial number at risk.
-  int n = time.n_elem;
-
-  // Unique observation times.
-  arma::colvec unique_times = Union(eval_times, arma::unique(time));
-  unique_times = AddLeadVal(unique_times, 0);
-  int n_time = unique_times.n_elem;
-   
-  // Initialize output vectors.
-  arma::colvec n_cens  = arma::zeros(n_time);
-  arma::colvec n_event = arma::zeros(n_time);
-  arma::colvec n_death = arma::zeros(n_time);
-  arma::colvec nar = arma::zeros(n_time);
-   
-  // Set current number at risk.
-  int current_nar = n;
-  for(int i=0; i<n_time; i++) {
-     
-    double current_time = unique_times(i);
-    arma::colvec current_status = status.elem(arma::find(time == current_time));
-     
-    // Counts.
-    nar(i) = current_nar; // NAR at the beginning of the time step.
-    n_cens(i)  = arma::accu(current_status == 0.0);
-    n_event(i) = arma::accu(current_status == 1.0);
-    n_death(i) = arma::accu(current_status == 2.0);
-     
-    // Update number at risk for next interval.
-    current_nar -= n_cens(i) + n_event(i) + n_death(i);
-     
-  };
-
-  // Restrict to evaluation times.
-  int n_eval = eval_times.size();
-  arma::colvec censor_out(n_eval);
-  arma::colvec event_out(n_eval);
-  arma::colvec death_out(n_eval);
-  arma::colvec nar_out(n_eval);
-
-  int j = 0;
-  for(int i=0; i<n_time; i++) {
-    
-    double current_time = unique_times(i);
-    if (IsIn(current_time, eval_times)) {
-      censor_out(j) = n_cens(i);
-      event_out(j) = n_event(i);
-      death_out(j) = n_death(i);
-      nar_out(j) = nar(i);
-      j += 1;
-    };
-
-  };
-   
-  // Output structure.
-  CICTab out;
-  out.time = eval_times;
-  out.censor = censor_out;
-  out.event = event_out;
-  out.death = death_out;
-  out.nar = nar_out;
-  return out;
- };
-
-
-// ----------------------------------------------------------------------------
-
-//' Calculate CIC
-//' 
-//' @param status Status, coded as 0 for censoring, 1 for an event, 2 for death.
-//' @param time Observation time.
-//' @return Tabulate cumulative incidence curve. 
-//' @export 
-// [[Rcpp::export]]
-SEXP CalcCIC(const arma::vec &status, const arma::vec &time) {
-  // Tabulate events and numbers at risk.
-  // int n = time.n_elem;
-  arma::colvec eval_times = AddLeadVal(arma::unique(time), 0);
-  CICTab out = TabulateEventsCpp(eval_times, status, time);
-  int n_time = out.time.n_elem;
-  out.death_rate = out.death / out.nar;
-  out.event_rate = out.event / out.nar;
-  out.haz = (out.death + out.event) / out.nar;
-  
-  // Survival at the beginning of the interval.
-  out.surv_init.set_size(n_time);
-  out.surv_init(0) = 1.0;
-  arma::vec cumprod_haz = arma::cumprod(1.0 - out.haz);
-  out.surv_init.subvec(1, n_time - 1) = cumprod_haz.subvec(0, n_time - 2);
-  
-  // Cumulative incidence curves.
-  out.cic_event = arma::cumsum(out.surv_init % out.event_rate);
-  out.cic_death = arma::cumsum(out.surv_init % out.death_rate);
-  
-  // Variance calculation.
-  // See equation (3) of <https://pubmed.ncbi.nlm.nih.gov/9160487/>.
-  arma::vec var1 = arma::square(out.cic_event) % arma::cumsum(out.event / arma::square(out.nar)) +
-    arma::cumsum(arma::square(1.0 - out.cic_death) % out.event / arma::square(out.nar)) -
-    2.0 * out.cic_event % arma::cumsum((1.0 - out.cic_death) % out.event / arma::square(out.nar));
-  
-  arma::vec var2 = arma::square(out.cic_event) % arma::cumsum(out.death / arma::square(out.nar)) +
-    arma::cumsum(arma::square(out.cic_event) % out.death / arma::square(out.nar)) -
-    2.0 * out.cic_event % arma::cumsum(out.cic_event % out.death / arma::square(out.nar));
-  
-  // Output.
-  out.var_cic_event = (var1 + var2);
-  out.se_cic_event = arma::sqrt(var1 + var2);
-  return Rcpp::DataFrame::create(
-    Rcpp::Named("time")=out.time,
-    Rcpp::Named("nar")=out.nar,
-    Rcpp::Named("censor")=out.censor,
-    Rcpp::Named("event")=out.event,
-    Rcpp::Named("death")=out.death,
-    Rcpp::Named("rate_event")=out.event_rate,
-    Rcpp::Named("rate_death")=out.death_rate,
-    Rcpp::Named("haz_total")=out.haz,
-    Rcpp::Named("surv_init")=out.surv_init,
-    Rcpp::Named("cic_event")=out.cic_event,
-    Rcpp::Named("cic_death")=out.cic_death,
-    Rcpp::Named("var_cic_event")=out.var_cic_event,
-    Rcpp::Named("se_cic_event")=out.se_cic_event
-  );
-};
-
-
-// ----------------------------------------------------------------------------
-// Martingales.
-// ----------------------------------------------------------------------------
-
-
-// Calculate Martingales Cpp
-//
-// Construct a subject (row) by evaluation time (col) matrix where
-// dMj[i, t] = dNj[i, t] - Y[i, t]dAj[i, t].
-// 
-// @param code Status value for the event of interest.
-// @param cshaz Cause-specific hazard at each unique time.
-// @param eval_times Unique times at which to evaluate the martingale.
-// @param status Subject status.
-// @param time Subject observation times.
-// @return Matrix with subjects as rows and unique times as columns.
-arma::mat CalcMartingale(
-    const int code,
-    const arma::colvec &cshaz,
-    const arma::colvec &eval_times,    
-    const arma::colvec &status,
-    const arma::colvec &time
-) {
-  
-  // Subjects.
-  const int n = time.size();
-  
-  // Unique times.
-  const int n_times = eval_times.size();
-  
-  // Create a subject by evaluation times matrix, where
-  // dM[i, t] is the martingale increment for subject i at time t.
-  arma::mat dm = arma::zeros(n, n_times);
-  
-  // Loop over subjects.
-  for(int i=0; i<n; i++) {
-    
-    // Time and status for the focus subject.
-    const double subj_time = time(i);
-    const int subj_status = status(i);
-
-    // Loop over times.
-    for(int j=0; j<n_times; j++) {
-      
-      const double current_time = eval_times(j);
-      const double current_haz = cshaz(j);
-      
-      // Add dN_{ji}(t).
-      if(current_time == subj_time && subj_status == code) {
-        dm(i, j) += 1;
-      }
-      
-      // Add -Y_{i}(t)dAj(t).
-      if(current_time <= subj_time) {
-        dm(i, j) -= current_haz;
-      } else {
-        break;  
-      }
-
-    } // End loop over times.
-  } // End loop over subjects.
-  return dm;
+  return table;
 }
 
-
-// ----------------------------------------------------------------------------
-
-//' Influence CIC
-//' 
-//' @param status Status, coded as 0 for censoring, 1 for an event, 2 for death.
-//' @param time Observation time.
-//' @param trunc_time Time at which to evaluate the influence function.
-//' @return Tabulate cumulative incidence curve. 
-//' @export 
-// [[Rcpp::export]]
-SEXP InfluenceCIC(
-  const arma::colvec &status,
-  const arma::colvec &time,
-  const double trunc_time 
-){
-
-  // Evaluation times.
-  arma::colvec eval_times = Truncate(arma::unique(time), trunc_time);
-
-  // Tabulate events and numbers at risk.
-  int n = time.n_elem;
-  CICTab tab = TabulateEventsCpp(eval_times, status, time);
-
-  int n_time = tab.time.n_elem;
-  tab.death_rate = tab.death / tab.nar;
-  tab.event_rate = tab.event / tab.nar;
-  tab.haz = (tab.death + tab.event) / tab.nar;
-  
-  // Survival at the beginning of the interval.
-  tab.surv_init.set_size(n_time);
-  tab.surv_init(0) = 1.0;
-  arma::vec cumprod_haz = arma::cumprod(1.0 - tab.haz);
-  tab.surv_init.subvec(1, n_time - 1) = cumprod_haz.subvec(0, n_time - 2);
-  
-  // Cumulative incidence curves.
-  tab.cic_event = arma::cumsum(tab.surv_init % tab.event_rate);
-  tab.cic_death = arma::cumsum(tab.surv_init % tab.death_rate);
-
-  // Calculate martingales.
-  arma::mat dM1 = CalcMartingale(
-    1, tab.event_rate, tab.time, status, time);
-  arma::mat dM2 = CalcMartingale(
-    2, tab.death_rate, tab.time, status, time);
-  arma::mat dM = dM1 + dM2;
-
-  // Cumulative incidence at truncation time.
-  double ft = arma::as_scalar(tab.cic_event.elem(arma::find(eval_times == trunc_time)));
-
-  // Influence function (Proposition 1.3.7): psi_i = contribution of subject i to sqrt(n)(F̂1(t)-F1(t)).
-  // psi_i = sqrt(n) * ( -F1(t)*sum(dM_i/Y) + sum(F1(u)*dM_i/Y) + sum(S(u)*dM1_i/Y) ).
-  // Then (1/n)*sum(psi_i^2) estimates asymptotic variance sigma^2 = n*var(F̂1).
-  const double sqrt_n = std::sqrt(static_cast<double>(n));
-  arma::colvec dMi;
-  arma::colvec dM1i;
-  arma::colvec influence = arma::zeros(n);
-
-  for(int i=0; i<n; i++) {
-    dMi = arma::trans(dM.row(i));
-    dM1i = arma::trans(dM1.row(i));
-
-    double t1 = -ft * arma::accu(dMi / tab.nar);
-    double t2 = arma::accu(tab.cic_event % dMi / tab.nar);
-    double t3 = arma::accu(tab.surv_init % dM1i / tab.nar);
-
-    influence(i) = sqrt_n * (t1 + t2 + t3);
-  }
-
-  return Rcpp::wrap(influence);
+struct AJUpdate {
+  double survival_left;
+  double jump_event;
+  double jump_death;
+  double risk_variance;
 };
 
+struct AJState {
+  double survival = 1.0;
+  double incidence = 0.0;
+  double competing_incidence = 0.0;
+  double var_survival = 0.0;
+  double cov_survival_incidence = 0.0;
+  double var_incidence = 0.0;
+
+  AJUpdate advance(const Counts& row, bool calc_variance) {
+    const double h1 = row.event_rate();
+    const double remaining = row.remaining();
+    const double jump_event = survival * h1;
+    const double jump_death = survival * (static_cast<double>(row.death) / row.nar);
+    const double variance_scale = survival * survival / row.nar;
+
+    if (calc_variance) {
+      // Propagate the covariance of (S, F1) through the product-limit update.
+      // The target and total hazard increments share the target event count.
+      var_incidence += h1 * (h1 * var_survival + 2.0 * cov_survival_incidence) +
+        variance_scale * h1 * (1.0 - h1);
+      cov_survival_incidence = remaining *
+        (cov_survival_incidence + h1 * var_survival - variance_scale * h1);
+      var_survival = remaining *
+        (remaining * var_survival + variance_scale * row.hazard());
+    }
+
+    const AJUpdate update = {survival, jump_event, jump_death,
+                             std::max(0.0, var_incidence)};
+    incidence += jump_event;
+    competing_incidence += jump_death;
+    survival *= remaining;
+    return update;
+  }
+};
+
+Rcpp::DataFrame FormatCounts(const EventTable& table) {
+  const arma::uword m = table.rows.size();
+  Rcpp::NumericVector time(m), nar(m), censor(m), event(m), death(m);
+  for (arma::uword j = 0; j < m; ++j) {
+    const Counts& row = table.rows[j];
+    time[j] = row.time;
+    nar[j] = row.nar;
+    censor[j] = row.censor;
+    event[j] = row.event;
+    death[j] = row.death;
+  }
+  return Rcpp::DataFrame::create(Rcpp::_["time"] = time, Rcpp::_["censor"] = censor,
+    Rcpp::_["event"] = event, Rcpp::_["death"] = death, Rcpp::_["nar"] = nar);
+}
+
+struct SummaryFit {
+  double estimate = 0.0;
+  arma::vec influence;
+};
+
+SummaryFit FitSummary(const EventTable& table, const arma::vec& status,
+                      double tau, bool area, bool calc_influence) {
+  if (!std::isfinite(tau) || tau < 0.0) {
+    Rcpp::stop("The evaluation time must be finite and non-negative.");
+  }
+
+  const auto past_last = std::upper_bound(table.rows.begin(), table.rows.end(), tau,
+    [](double t, const Counts& row) { return t < row.time; });
+  const arma::uword m = past_last - table.rows.begin();
+  arma::vec survival_left(calc_influence ? m : 0);
+  SummaryFit fit;
+  AJState state;
+  for (arma::uword j = 0; j < m; ++j) {
+    const Counts& row = table.rows[j];
+    const AJUpdate update = state.advance(row, false);
+    const double weight = area ? tau - row.time : 1.0;
+    fit.estimate += weight * update.jump_event;
+    if (calc_influence) {
+      survival_left(j) = update.survival_left;
+    }
+  }
+  if (!calc_influence) {
+    return fit;
+  }
+
+  // Future incidence per unit survival just after each time. Differentiating
+  // this way avoids dividing by the survival factor when a tied jump is one.
+  arma::vec target_coeff(m), total_coeff(m), risk_prefix(m);
+  double future = 0.0;
+  for (arma::uword j = m; j-- > 0;) {
+    const Counts& row = table.rows[j];
+    const double weight = area ? tau - row.time : 1.0;
+    target_coeff(j) = weight * survival_left(j) / row.nar;
+    total_coeff(j) = -future * survival_left(j) / row.nar;
+    future = weight * row.event_rate() + row.remaining() * future;
+  }
+
+  double prefix = 0.0;
+  for (arma::uword j = 0; j < m; ++j) {
+    const Counts& row = table.rows[j];
+    prefix += target_coeff(j) * row.event_rate() + total_coeff(j) * row.hazard();
+    risk_prefix(j) = prefix;
+  }
+
+  fit.influence.set_size(status.n_elem);
+  const double scale = std::sqrt(static_cast<double>(status.n_elem));
+  for (arma::uword i = 0; i < status.n_elem; ++i) {
+    const arma::uword exit = table.observation_row[i];
+    double derivative = -risk_prefix(std::min(exit, m - 1));
+    if (exit < m) {
+      derivative += (status(i) == 1.0 ? target_coeff(exit) : 0.0) +
+        (status(i) != 0.0 ? total_coeff(exit) : 0.0);
+    }
+    fit.influence(i) = scale * derivative;
+  }
+  return fit;
+}
+
+} // namespace
+
+//' Tabulate Events
+//'
+//' Tabulate the number at risk and the number of events at each unique
+//' observation time.
+//' @param status Status, coded as 0 for censoring, 1 for the event of interest,
+//'   and 2 for a competing event.
+//' @param time Non-negative observation times.
+//' @return Data frame of censoring, event, competing event and risk-set counts.
+//' @export
+// [[Rcpp::export]]
+Rcpp::DataFrame TabulateEvents(const arma::vec& status, const arma::vec& time) {
+  return FormatCounts(BuildEventTable(status, time));
+}
+
+//' Calculate CIC
+//'
+//' @param status Status, coded as 0 for censoring, 1 for the event of interest,
+//'   and 2 for a competing event.
+//' @param time Non-negative observation times.
+//' @return Data frame with the Aalen–Johansen curves and tie-aware pointwise
+//'   variance and standard error for the target cumulative incidence curve.
+//' @export
+// [[Rcpp::export]]
+Rcpp::DataFrame CalcCIC(const arma::vec& status, const arma::vec& time) {
+  const EventTable table = BuildEventTable(status, time);
+  const arma::uword m = table.rows.size();
+  Rcpp::NumericVector rate_event(m), rate_death(m), hazard(m), survival_left(m),
+    cic_event(m), cic_death(m), variance(m), se(m);
+
+  AJState state;
+  for (arma::uword j = 0; j < m; ++j) {
+    const Counts& row = table.rows[j];
+    const AJUpdate update = state.advance(row, true);
+    rate_event[j] = row.event_rate();
+    rate_death[j] = static_cast<double>(row.death) / row.nar;
+    hazard[j] = row.hazard();
+    survival_left[j] = update.survival_left;
+    cic_event[j] = state.incidence;
+    cic_death[j] = state.competing_incidence;
+    variance[j] = update.risk_variance;
+    se[j] = std::sqrt(update.risk_variance);
+  }
+
+  // Append to a list to avoid revalidating the data frame after each column.
+  Rcpp::List out = FormatCounts(table);
+  out.push_back(rate_event, "rate_event");
+  out.push_back(rate_death, "rate_death");
+  out.push_back(hazard, "haz_total");
+  out.push_back(survival_left, "surv_init");
+  out.push_back(cic_event, "cic_event");
+  out.push_back(cic_death, "cic_death");
+  out.push_back(variance, "var_cic_event");
+  out.push_back(se, "se_cic_event");
+  return Rcpp::DataFrame(out);
+}
+
+//' Influence CIC
+//'
+//' @param status Status, coded as 0 for censoring, 1 for the event of interest,
+//'   and 2 for a competing event.
+//' @param time Non-negative observation times.
+//' @param trunc_time Time at which to evaluate the influence function. Must be
+//'   within observed follow-up unless estimated event-free survival is zero.
+//' @return Subject contributions in input order. These equal the empirical
+//'   weight derivatives multiplied by \eqn{\sqrt{n}}. Their mean square
+//'   estimates the variance of the fitted cumulative incidence.
+//' @export
+// [[Rcpp::export]]
+arma::vec InfluenceCIC(const arma::vec& status, const arma::vec& time, double trunc_time) {
+  const EventTable table = BuildEventTable(status, time);
+  const Counts& last = table.rows.back();
+  if (std::isfinite(trunc_time) && trunc_time > last.time && last.censor > 0) {
+    Rcpp::stop("The evaluation time exceeds observed follow-up with remaining event-free survival.");
+  }
+  return FitSummary(table, status, trunc_time, false, true).influence;
+}
+
+// [[Rcpp::export]]
+Rcpp::NumericVector CICSummaryCpp(const arma::vec& status, const arma::vec& time,
+                                double tau, bool area, bool calc_variance) {
+  const SummaryFit fit = FitSummary(BuildEventTable(status, time), status,
+                                    tau, area, calc_variance);
+  const double variance = calc_variance ?
+    arma::dot(fit.influence, fit.influence) / time.n_elem : NA_REAL;
+  return Rcpp::NumericVector::create(fit.estimate, variance);
+}

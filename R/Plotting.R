@@ -52,7 +52,12 @@ SECurve <- function(data, status_name = "status", time_name = "time") {
 #' @return stepfun.
 #' @export
 NARCurve <- function(data, status_name = "status", time_name = "time") {
-  .cic_stepfun(data, status_name, time_name, function(fit, n) c(n, fit$nar))
+  fit <- TabulateEvents(status = data[[status_name]], time = data[[time_name]])
+  stats::stepfun(
+    x = fit$time,
+    y = c(fit$nar, 0),
+    right = TRUE
+  )
 }
 
 

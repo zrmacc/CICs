@@ -12,19 +12,19 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
 // TabulateEvents
-SEXP TabulateEvents(const arma::colvec& status, const arma::colvec& time);
+Rcpp::DataFrame TabulateEvents(const arma::vec& status, const arma::vec& time);
 RcppExport SEXP _CICs_TabulateEvents(SEXP statusSEXP, SEXP timeSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::colvec& >::type status(statusSEXP);
-    Rcpp::traits::input_parameter< const arma::colvec& >::type time(timeSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type status(statusSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type time(timeSEXP);
     rcpp_result_gen = Rcpp::wrap(TabulateEvents(status, time));
     return rcpp_result_gen;
 END_RCPP
 }
 // CalcCIC
-SEXP CalcCIC(const arma::vec& status, const arma::vec& time);
+Rcpp::DataFrame CalcCIC(const arma::vec& status, const arma::vec& time);
 RcppExport SEXP _CICs_CalcCIC(SEXP statusSEXP, SEXP timeSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
@@ -36,15 +36,30 @@ BEGIN_RCPP
 END_RCPP
 }
 // InfluenceCIC
-SEXP InfluenceCIC(const arma::colvec& status, const arma::colvec& time, const double trunc_time);
+arma::vec InfluenceCIC(const arma::vec& status, const arma::vec& time, double trunc_time);
 RcppExport SEXP _CICs_InfluenceCIC(SEXP statusSEXP, SEXP timeSEXP, SEXP trunc_timeSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::colvec& >::type status(statusSEXP);
-    Rcpp::traits::input_parameter< const arma::colvec& >::type time(timeSEXP);
-    Rcpp::traits::input_parameter< const double >::type trunc_time(trunc_timeSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type status(statusSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type time(timeSEXP);
+    Rcpp::traits::input_parameter< double >::type trunc_time(trunc_timeSEXP);
     rcpp_result_gen = Rcpp::wrap(InfluenceCIC(status, time, trunc_time));
+    return rcpp_result_gen;
+END_RCPP
+}
+// CICSummaryCpp
+Rcpp::NumericVector CICSummaryCpp(const arma::vec& status, const arma::vec& time, double tau, bool area, bool calc_variance);
+RcppExport SEXP _CICs_CICSummaryCpp(SEXP statusSEXP, SEXP timeSEXP, SEXP tauSEXP, SEXP areaSEXP, SEXP calc_varianceSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::vec& >::type status(statusSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type time(timeSEXP);
+    Rcpp::traits::input_parameter< double >::type tau(tauSEXP);
+    Rcpp::traits::input_parameter< bool >::type area(areaSEXP);
+    Rcpp::traits::input_parameter< bool >::type calc_variance(calc_varianceSEXP);
+    rcpp_result_gen = Rcpp::wrap(CICSummaryCpp(status, time, tau, area, calc_variance));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -53,6 +68,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_CICs_TabulateEvents", (DL_FUNC) &_CICs_TabulateEvents, 2},
     {"_CICs_CalcCIC", (DL_FUNC) &_CICs_CalcCIC, 2},
     {"_CICs_InfluenceCIC", (DL_FUNC) &_CICs_InfluenceCIC, 3},
+    {"_CICs_CICSummaryCpp", (DL_FUNC) &_CICs_CICSummaryCpp, 5},
     {NULL, NULL, 0}
 };
 

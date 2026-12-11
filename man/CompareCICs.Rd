@@ -2,7 +2,7 @@
 % Please edit documentation in R/Main.R
 \name{CompareCICs}
 \alias{CompareCICs}
-\title{Inference on CICs.}
+\title{Inference on CICs}
 \usage{
 CompareCICs(
   time,
@@ -12,7 +12,8 @@ CompareCICs(
   sum_stat = "AUC",
   param = NULL,
   reps = 2000,
-  alpha = 0.05
+  alpha = 0.05,
+  perm_method = c("exchangeable", "studentized")
 )
 }
 \arguments{
@@ -27,17 +28,23 @@ of interest.}
 
 \item{sum_stat}{Summary statistic, from among 'AOC', 'AUC', 'Quantile', 'Rate'.}
 
-\item{param}{Truncation time, if `sum_stat` is 'AOC', 'AUC', or 'Rate';
-quantile probability, if `sum_stat` is 'Quantile'.}
+\item{param}{Evaluation time for AOC, AUC, and Rate. Defaults to the
+smallest maximum follow-up across arm-by-stratum cells. For Quantile,
+supply a probability (default 0.5).}
 
-\item{reps}{Bootstrap replicates.}
+\item{reps}{Number of bootstrap and permutation replicates, each.}
 
-\item{alpha}{Alpha level.}
+\item{alpha}{Two-sided significance level.}
+
+\item{perm_method}{Use `"exchangeable"` for an unstudentized permutation
+test under within-stratum exchangeability, or `"studentized"` for an
+asymptotic test of equal AUC, AOC, or Rate under its regularity conditions.}
 }
 \value{
-Object of class \code{compCICs} containing:
+Object of class \code{\link[=compCICs-class]{compCICs}} with analysis settings in
+  the \code{analysis} attribute and the slots below.
 \itemize{
-  \item `@cis`: Observed difference and ratio in areas with confidence intervals. 
+  \item `@cis`: Observed difference and ratio for the selected summary, with confidence intervals.
   \item `@cics`: Cumulative incidence curves. 
   \item `@pvals`: Bootstrap and permutation p-values.
   \item `@reps`: Bootstrap and permutation realizations of the test statistics. 
@@ -48,4 +55,27 @@ Object of class \code{compCICs} containing:
 \description{
 Inference for the difference and ratio in summary statistics comparing
 two CICs.
+}
+\details{
+Stratum summaries use the same pooled sample proportions in both
+  arms. Stratum-specific quantiles are the first times that their fitted
+  curves reach the requested probability. Their weighted mean is a mean of
+  stratum quantiles. If a stratum quantile is missing, the corresponding
+  marginal summary is missing.
+
+  The bootstrap p-values use centered differences and log ratios.
+  Use a prespecified evaluation time for confirmatory inference. The chosen
+  time is held fixed in resampling. Each resampled step curve retains its
+  final level if the resample ends sooner.
+  Permutations preserve arm counts within strata. The exchangeable method
+  requires exchangeability of the records under the null or the matching
+  treatment assignment design under a sharp null. Equality of summaries can
+  hold with different event and censoring distributions. The studentized
+  method addresses this weaker null for smooth summaries with independent
+  censoring within each arm and stratum and positive asymptotic variance.
+
+  Percentile intervals and resampling tests require defined statistics for
+  the observed data and every draw. The ratio interval requires a positive
+  denominator. The log-ratio tests require positive estimates in both arms.
+  The p-value table gives the number of defined draws on each test scale.
 }

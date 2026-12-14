@@ -33,7 +33,7 @@ GenData <- function(
   # Event type.
   pi <- c(event_rate, death_rate) / overall_hazard
   event_status <- stats::rmultinom(n = n, size = 1, prob = pi)
-  event_status <- apply(event_status, 2, which.max)
+  event_status <- 1L + event_status[2L, ]
   
   # Censoring.
   if (censor_rate > 0) {

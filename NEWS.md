@@ -1,3 +1,8 @@
+## Version 0.3.1
+
+* Reject negative censoring rates and invalid simulation horizons instead of returning misleading data.
+* Decode two-category multinomial draws directly in GenData.
+
 ## Version 0.3.0
 
 * Use a shared Aalen–Johansen calculation for cumulative incidence, exact areas, and tie-aware standard errors and influence functions.

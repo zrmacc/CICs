@@ -18,7 +18,14 @@ GenData <- function(
 ) {
   
   # Overall hazard.
+  valid_rate <- function(x) is.numeric(x) && length(x) == 1L && is.finite(x) && x >= 0
+  if (!valid_rate(n) || n < 1 || n != floor(n)) stop("Supply a positive integer sample size.")
+  if (!valid_rate(event_rate) || !valid_rate(death_rate) || !valid_rate(censor_rate))
+    stop("Supply finite non-negative rates.")
+  if (!is.null(tau) && !valid_rate(tau)) stop("Supply a finite non-negative horizon.")
   overall_hazard <- event_rate + death_rate
+  if (!is.finite(overall_hazard) || overall_hazard == 0)
+    stop("Supply a finite positive total event rate.")
   
   # Arrivals.
   event_times <- stats::rexp(n = n, rate = overall_hazard)
